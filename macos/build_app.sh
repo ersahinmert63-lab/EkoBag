@@ -45,6 +45,15 @@ cat > "$APP_DIR/Contents/Info.plist" << 'EOF'
 </plist>
 EOF
 
-echo "==> Ad-hoc imzalama uygulanıyor…"
-codesign --force --deep --sign - "$APP_DIR"
+IDENTITY=$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/"/{print $2; exit}')
+if [ -n "${IDENTITY:-}" ]; then
+    echo "==> İmzalama uygulanıyor: $IDENTITY"
+    codesign --force --deep --sign "$IDENTITY" "$APP_DIR"
+else
+    echo "==> Ad-hoc imzalama uygulanıyor…"
+    codesign --force --deep --sign - "$APP_DIR"
+    echo "==> Eski TCC izin kayıtları temizleniyor…"
+    tccutil reset ScreenCapture com.antigravity.ekobag.mac 2>/dev/null || true
+    tccutil reset Accessibility com.antigravity.ekobag.mac 2>/dev/null || true
+fi
 echo "==> Hazır: $(pwd)/$APP_DIR"

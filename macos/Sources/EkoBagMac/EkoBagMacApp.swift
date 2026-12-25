@@ -48,6 +48,16 @@ final class EkoBagAppState: ObservableObject {
         server.start()
         streamer.startTCPServer()
         refreshAdbDevices()
+
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.refreshPermissions()
+            }
+        }
     }
 
     private func setupCallbacks() {
