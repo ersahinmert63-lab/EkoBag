@@ -1,0 +1,21 @@
+.DS_Store
+*.log
+*.apk
+*.aab
+*.keystore
+*.jks
+local.properties
+.idea/
+*.iml
+
+# macOS Swift build artifacts
+macos/.build/
+macos/EkoBag.app/
+macos/.swiftpm/
+
+# Android Gradle build artifacts
+android/.gradle/
+android/.kotlin/
+android/build/
+android/app/build/
+android/captures/

@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+cd "$(dirname "$0")"
+echo "==> Swift Release derlemesi başlatılıyor…"
+swift build -c release
+
+APP_DIR="EkoBag.app"
+rm -rf "$APP_DIR"
+mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources"
+
+cp ".build/release/EkoBagMac" "$APP_DIR/Contents/MacOS/EkoBagMac"
+chmod +x "$APP_DIR/Contents/MacOS/EkoBagMac"
+
+cat > "$APP_DIR/Contents/Info.plist" << 'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key>
+    <string>EkoBağ</string>
+    <key>CFBundleDisplayName</key>
+    <string>EkoBağ</string>
+    <key>CFBundleIdentifier</key>
+    <string>com.antigravity.ekobag.mac</string>
+    <key>CFBundleVersion</key>
+    <string>1</string>
+    <key>CFBundleShortVersionString</key>
+    <string>1.0.0</string>
+    <key>CFBundleExecutable</key>
+    <string>EkoBagMac</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>14.0</string>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+    <key>LSUIElement</key>
+    <false/>
+    <key>NSScreenCaptureUsageDescription</key>
+    <string>EkoBağ, Mac ekranınızı veya sanal 2. ekranı Xiaomi Pad 8 tabletinize düşük gecikmeyle aktarmak için Ekran Kaydı izni ister.</string>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>EkoBağ, aynı Wi-Fi ağındaki Oppo Find N5 ve Xiaomi Pad 8 cihazlarınızı bulmak ve bağlamak için yerel ağ izni ister.</string>
+</dict>
+</plist>
+EOF
+
+echo "==> Ad-hoc imzalama uygulanıyor…"
+codesign --force --deep --sign - "$APP_DIR"
+echo "==> Hazır: $(pwd)/$APP_DIR"
