@@ -31,6 +31,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Cast
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -39,7 +40,6 @@ import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Monitor
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PhoneAndroid
-import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.TabletMac
 import androidx.compose.material.icons.rounded.UploadFile
@@ -140,7 +140,7 @@ fun EkoBagAppScreen(
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = "v1.0",
+                                    text = "v1.1",
                                     color = EkoPalette.Amber,
                                     fontSize = 10.5.sp,
                                     fontWeight = FontWeight.Bold,
@@ -502,7 +502,7 @@ fun EkoBagAppScreen(
                                             urlDraft = ""
                                         }
                                 ) {
-                                    Icon(Icons.Rounded.Send, contentDescription = "Gönder", tint = Color.White, modifier = Modifier.size(18.dp))
+                                    Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Gönder", tint = Color.White, modifier = Modifier.size(18.dp))
                                 }
                             }
 

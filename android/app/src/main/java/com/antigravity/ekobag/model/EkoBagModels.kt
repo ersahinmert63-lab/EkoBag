@@ -12,9 +12,9 @@ enum class DisplayPreset(
     val fps: Int,
     val bitrateMbps: Int
 ) {
-    PAD8_NET("Pad 8 Net (2560×1600 · 60 Hz)", 2560, 1600, 60, 16),
-    SMOOTH_90("Akıcı (1920×1200 · 90 Hz)", 1920, 1200, 90, 16),
-    ULTRA_120("Ultra (1600×1000 · 120 Hz)", 1600, 1000, 120, 18)
+    FAST_120("120 Hz Akıcı (1920×1200)", 1920, 1200, 120, 18),
+    SMOOTH_60("60 Hz Dengeli (1920×1200)", 1920, 1200, 60, 14),
+    PAD8_NET("Pad 8 Net (2560×1600 · 60 Hz)", 2560, 1600, 60, 18)
 }
 
 data class PeerDevice(

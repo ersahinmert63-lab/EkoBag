@@ -37,7 +37,7 @@ import java.util.UUID
 
 data class EkoBagUiState(
     val role: DeviceRole = DeviceRole.PAD,
-    val selectedPreset: DisplayPreset = DisplayPreset.PAD8_NET,
+    val selectedPreset: DisplayPreset = DisplayPreset.FAST_120,
     val peers: List<PeerDevice> = emptyList(),
     val isConnected: Boolean = false,
     val connectedHost: String? = null,

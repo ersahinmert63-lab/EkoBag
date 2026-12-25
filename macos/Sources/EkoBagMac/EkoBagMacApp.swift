@@ -10,9 +10,9 @@ final class EkoBagAppState: ObservableObject {
     @Published var notifications: [NotificationPacket] = []
     @Published var transfers: [TransferRecord] = []
     @Published var localIPs: [String] = []
-    @Published var selectedPreset: DisplayPreset = .pad8HiDPI
-    @Published var selectedFps: Int = 60
-    @Published var selectedBitrate: Int = 14
+    @Published var selectedPreset: DisplayPreset = .balanced120
+    @Published var selectedFps: Int = 120
+    @Published var selectedBitrate: Int = 18
     @Published var isStreaming: Bool = false
     @Published var streamStatus: String = "Hazır"
     @Published var streamFps: Int = 0

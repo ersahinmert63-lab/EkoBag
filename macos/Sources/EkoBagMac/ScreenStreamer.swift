@@ -12,6 +12,7 @@ final class ScreenStreamer: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
 
     private let serverQueue = DispatchQueue(label: "com.antigravity.ekobag.videoServer", qos: .userInteractive)
     private let encodeQueue = DispatchQueue(label: "com.antigravity.ekobag.videoEncode", qos: .userInteractive)
+    private let sendQueue = DispatchQueue(label: "com.antigravity.ekobag.videoSend", qos: .userInteractive)
     private let inputQueue = DispatchQueue(label: "com.antigravity.ekobag.videoInput", qos: .userInteractive)
 
     private var listenFd: Int32 = -1
@@ -19,13 +20,22 @@ final class ScreenStreamer: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
     private var clientFds: [Int32] = []
     private let clientsLock = NSLock()
 
+    // Non-blocking outbound queue so TCP writes never stall VideoToolbox encoder callback
+    private struct QueuedPacket {
+        let type: FrameType
+        let data: Data
+    }
+    private var pendingPackets: [QueuedPacket] = []
+    private let sendLock = NSLock()
+    private var sendDrainScheduled = false
+
     private var captureStream: SCStream?
     private var vtSession: VTCompressionSession?
     private var activeDisplayID: CGDirectDisplayID = CGMainDisplayID()
     private var streamWidth: Int = 1920
     private var streamHeight: Int = 1200
-    private var streamFps: Int = 60
-    private var streamBitrateMbps: Int = 14
+    private var streamFps: Int = 120
+    private var streamBitrateMbps: Int = 18
     private var streamMode: String = "virtual"
     private var cachedConfigAnnexB: Data?
     private var isStreaming = false
@@ -34,6 +44,9 @@ final class ScreenStreamer: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
     private var framesSentWindow = 0
     private var lastFpsTick = Date()
     private var currentFps = 0
+
+    // Cached HID event source so cursor moves do zero per-event allocations
+    private let hidSource = CGEventSource(stateID: .hidSystemState)
 
     func startTCPServer() {
         guard !runningServer else { return }
@@ -75,6 +88,10 @@ final class ScreenStreamer: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
         cachedConfigAnnexB = nil
         forceNextKeyframe = true
 
+        sendLock.lock()
+        pendingPackets.removeAll()
+        sendLock.unlock()
+
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
         guard let scDisplay = content.displays.first(where: { $0.displayID == displayID }) ?? content.displays.first else {
             throw NSError(domain: "EkoBag", code: 1, userInfo: [NSLocalizedDescriptionKey: "Yayınlanacak ekran bulunamadı."])
@@ -87,7 +104,8 @@ final class ScreenStreamer: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
         config.height = streamHeight
         config.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(streamFps))
         config.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
-        config.queueDepth = 4
+        config.queueDepth = 3
+        config.scalesToFit = true
         config.showsCursor = true
 
         try setupVideoToolbox(width: streamWidth, height: streamHeight, fps: streamFps, bitrateMbps: streamBitrateMbps)
@@ -113,6 +131,9 @@ final class ScreenStreamer: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
             vtSession = nil
         }
         cachedConfigAnnexB = nil
+        sendLock.lock()
+        pendingPackets.removeAll()
+        sendLock.unlock()
         onStatusChange?(false, "Hazır", 0)
     }
 
@@ -140,12 +161,21 @@ final class ScreenStreamer: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
             throw NSError(domain: "EkoBag", code: Int(status), userInfo: [NSLocalizedDescriptionKey: "VideoToolbox H.264 oturumu başlatılamadı (\(status))."])
         }
 
+        let avgBitsPerSec = bitrateMbps * 1_000_000
+        let maxBytesPerSec = (avgBitsPerSec / 8) * 12 / 10
+
+        // Ultra-low-latency zero-frame-delay hardware H.264 settings
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_RealTime, value: kCFBooleanTrue)
-        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ProfileLevel, value: kVTProfileLevel_H264_High_AutoLevel)
+        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ProfileLevel, value: kVTProfileLevel_H264_Main_AutoLevel)
+        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_H264EntropyMode, value: kVTH264EntropyMode_CAVLC)
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_AllowFrameReordering, value: kCFBooleanFalse)
-        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxKeyFrameInterval, value: NSNumber(value: fps))
+        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxFrameDelayCount, value: NSNumber(value: 0))
+        // Longer GOP (3s) prevents periodic I-frame stutter spikes
+        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxKeyFrameInterval, value: NSNumber(value: fps * 3))
+        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration, value: NSNumber(value: 3.0))
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ExpectedFrameRate, value: NSNumber(value: fps))
-        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_AverageBitRate, value: NSNumber(value: bitrateMbps * 1_000_000))
+        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_AverageBitRate, value: NSNumber(value: avgBitsPerSec))
+        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_DataRateLimits, value: [NSNumber(value: maxBytesPerSec), NSNumber(value: 1.0)] as CFArray)
         VTCompressionSessionPrepareToEncodeFrames(session)
         vtSession = session
     }
@@ -220,9 +250,10 @@ final class ScreenStreamer: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
             }
         }
 
-        if !configData.isEmpty && (cachedConfigAnnexB == nil || isKeyframe) {
+        // CRITICAL FIX: only broadcast VIDEO_CONFIG when SPS/PPS actually changed
+        if !configData.isEmpty && cachedConfigAnnexB != configData {
             cachedConfigAnnexB = configData
-            broadcastVideo(type: .videoConfig, ptsUs: ptsUs, payload: configData)
+            enqueueVideo(type: .videoConfig, ptsUs: ptsUs, payload: configData)
         }
 
         guard let blockBuffer = CMSampleBufferGetDataBuffer(sampleBuffer) else { return }
@@ -248,7 +279,7 @@ final class ScreenStreamer: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
             offset += naluLen
         }
 
-        broadcastVideo(type: isKeyframe ? .videoKeyframe : .videoDelta, ptsUs: ptsUs, payload: annexB)
+        enqueueVideo(type: isKeyframe ? .videoKeyframe : .videoDelta, ptsUs: ptsUs, payload: annexB)
 
         framesSentWindow += 1
         let now = Date()
@@ -263,27 +294,61 @@ final class ScreenStreamer: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
     private func broadcastMeta() {
         let meta = VideoMetaPacket(width: streamWidth, height: streamHeight, fps: streamFps, mode: streamMode)
         guard let data = try? JSONEncoder().encode(meta) else { return }
-        broadcastVideo(type: .videoMeta, ptsUs: 0, payload: data)
+        enqueueVideo(type: .videoMeta, ptsUs: 0, payload: data)
     }
 
-    private func broadcastVideo(type: FrameType, ptsUs: Int64, payload: Data) {
+    private func enqueueVideo(type: FrameType, ptsUs: Int64, payload: Data) {
         clientsLock.lock()
-        let fds = clientFds
+        let hasClients = !clientFds.isEmpty
         clientsLock.unlock()
-        guard !fds.isEmpty else { return }
+        guard hasClients else { return }
 
         let packet = SocketIO.makeVideoFrame(type: type, ptsUs: ptsUs, payload: payload)
-        var dead: [Int32] = []
-        for fd in fds {
-            if !SocketIO.writeAll(fd: fd, data: packet) {
-                dead.append(fd)
+        sendLock.lock()
+        // Drop stale queued DELTA frames if consumer falls behind -> zero latency buildup!
+        if type == .videoDelta && pendingPackets.count >= 2 {
+            pendingPackets.removeAll { $0.type == .videoDelta }
+        }
+        pendingPackets.append(QueuedPacket(type: type, data: packet))
+        let shouldSchedule = !sendDrainScheduled
+        sendDrainScheduled = true
+        sendLock.unlock()
+
+        if shouldSchedule {
+            sendQueue.async { [weak self] in
+                self?.drainSendQueue()
             }
         }
-        if !dead.isEmpty {
+    }
+
+    private func drainSendQueue() {
+        while true {
+            sendLock.lock()
+            if pendingPackets.isEmpty {
+                sendDrainScheduled = false
+                sendLock.unlock()
+                return
+            }
+            let pkt = pendingPackets.removeFirst()
+            sendLock.unlock()
+
             clientsLock.lock()
-            clientFds.removeAll { dead.contains($0) }
+            let fds = clientFds
             clientsLock.unlock()
-            dead.forEach { Darwin.close($0) }
+            guard !fds.isEmpty else { continue }
+
+            var dead: [Int32] = []
+            for fd in fds {
+                if !SocketIO.writeAll(fd: fd, data: pkt.data) {
+                    dead.append(fd)
+                }
+            }
+            if !dead.isEmpty {
+                clientsLock.lock()
+                clientFds.removeAll { dead.contains($0) }
+                clientsLock.unlock()
+                dead.forEach { Darwin.close($0) }
+            }
         }
     }
 
@@ -309,12 +374,13 @@ final class ScreenStreamer: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
             setsockopt(clientFd, IPPROTO_TCP, TCP_NODELAY, &noDelay, socklen_t(MemoryLayout<Int32>.size))
             var noSigPipe: Int32 = 1
             setsockopt(clientFd, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
+            var sndBuf: Int32 = 1024 * 1024
+            setsockopt(clientFd, SOL_SOCKET, SO_SNDBUF, &sndBuf, socklen_t(MemoryLayout<Int32>.size))
 
             clientsLock.lock()
             clientFds.append(clientFd)
             clientsLock.unlock()
 
-            // Immediately send current metadata + SPS/PPS and request keyframe
             let meta = VideoMetaPacket(width: streamWidth, height: streamHeight, fps: streamFps, mode: streamMode)
             if let metaBytes = try? JSONEncoder().encode(meta) {
                 _ = SocketIO.writeAll(fd: clientFd, data: SocketIO.makeVideoFrame(type: .videoMeta, ptsUs: 0, payload: metaBytes))
@@ -353,32 +419,45 @@ final class ScreenStreamer: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
         let ny = max(0.0, min(1.0, input.ny ?? 0.5))
         let pt = CGPoint(x: bounds.origin.x + nx * bounds.width, y: bounds.origin.y + ny * bounds.height)
 
-        let source = CGEventSource(stateID: .hidSystemState)
         switch input.kind {
         case "down":
             isLeftMouseDown = true
-            CGEvent(mouseEventSource: source, mouseType: .leftMouseDown, mouseCursorPosition: pt, mouseButton: .left)?.post(tap: .cghidEventTap)
+            CGEvent(mouseEventSource: hidSource, mouseType: .leftMouseDown, mouseCursorPosition: pt, mouseButton: .left)?.post(tap: .cghidEventTap)
+        case "doubleClick":
+            if let d1 = CGEvent(mouseEventSource: hidSource, mouseType: .leftMouseDown, mouseCursorPosition: pt, mouseButton: .left),
+               let u1 = CGEvent(mouseEventSource: hidSource, mouseType: .leftMouseUp, mouseCursorPosition: pt, mouseButton: .left),
+               let d2 = CGEvent(mouseEventSource: hidSource, mouseType: .leftMouseDown, mouseCursorPosition: pt, mouseButton: .left),
+               let u2 = CGEvent(mouseEventSource: hidSource, mouseType: .leftMouseUp, mouseCursorPosition: pt, mouseButton: .left) {
+                d1.setIntegerValueField(.mouseEventClickState, value: 1)
+                u1.setIntegerValueField(.mouseEventClickState, value: 1)
+                d2.setIntegerValueField(.mouseEventClickState, value: 2)
+                u2.setIntegerValueField(.mouseEventClickState, value: 2)
+                d1.post(tap: .cghidEventTap)
+                u1.post(tap: .cghidEventTap)
+                d2.post(tap: .cghidEventTap)
+                u2.post(tap: .cghidEventTap)
+            }
         case "move":
             let mType: CGEventType = isLeftMouseDown ? .leftMouseDragged : .mouseMoved
-            CGEvent(mouseEventSource: source, mouseType: mType, mouseCursorPosition: pt, mouseButton: .left)?.post(tap: .cghidEventTap)
+            CGEvent(mouseEventSource: hidSource, mouseType: mType, mouseCursorPosition: pt, mouseButton: .left)?.post(tap: .cghidEventTap)
         case "up":
             isLeftMouseDown = false
-            CGEvent(mouseEventSource: source, mouseType: .leftMouseUp, mouseCursorPosition: pt, mouseButton: .left)?.post(tap: .cghidEventTap)
+            CGEvent(mouseEventSource: hidSource, mouseType: .leftMouseUp, mouseCursorPosition: pt, mouseButton: .left)?.post(tap: .cghidEventTap)
         case "rightClick":
-            CGEvent(mouseEventSource: source, mouseType: .rightMouseDown, mouseCursorPosition: pt, mouseButton: .right)?.post(tap: .cghidEventTap)
-            CGEvent(mouseEventSource: source, mouseType: .rightMouseUp, mouseCursorPosition: pt, mouseButton: .right)?.post(tap: .cghidEventTap)
+            CGEvent(mouseEventSource: hidSource, mouseType: .rightMouseDown, mouseCursorPosition: pt, mouseButton: .right)?.post(tap: .cghidEventTap)
+            CGEvent(mouseEventSource: hidSource, mouseType: .rightMouseUp, mouseCursorPosition: pt, mouseButton: .right)?.post(tap: .cghidEventTap)
         case "scroll":
-            let dy = Int32((input.dy ?? 0.0) * 6.0)
-            let dx = Int32((input.dx ?? 0.0) * 6.0)
-            if let ev = CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2, wheel1: dy, wheel2: dx, wheel3: 0) {
+            let dy = Int32((input.dy ?? 0.0) * 5.0)
+            let dx = Int32((input.dx ?? 0.0) * 5.0)
+            if let ev = CGEvent(scrollWheelEvent2Source: hidSource, units: .pixel, wheelCount: 2, wheel1: dy, wheel2: dx, wheel3: 0) {
                 ev.location = pt
                 ev.post(tap: .cghidEventTap)
             }
         case "text":
             if let txt = input.text, !txt.isEmpty {
                 let utf16 = Array(txt.utf16)
-                if let down = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true),
-                   let up = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: false) {
+                if let down = CGEvent(keyboardEventSource: hidSource, virtualKey: 0, keyDown: true),
+                   let up = CGEvent(keyboardEventSource: hidSource, virtualKey: 0, keyDown: false) {
                     down.keyboardSetUnicodeString(stringLength: utf16.count, unicodeString: utf16)
                     up.keyboardSetUnicodeString(stringLength: utf16.count, unicodeString: utf16)
                     down.post(tap: .cghidEventTap)
