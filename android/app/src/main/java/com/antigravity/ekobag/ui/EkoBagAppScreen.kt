@@ -37,6 +37,7 @@ import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.LaptopMac
 import androidx.compose.material.icons.rounded.Monitor
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PhoneAndroid
@@ -69,6 +70,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.antigravity.ekobag.model.DeviceRole
+import com.antigravity.ekobag.model.DisplayPosition
 import com.antigravity.ekobag.model.DisplayPreset
 
 @Composable
@@ -140,7 +142,7 @@ fun EkoBagAppScreen(
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = "v1.1",
+                                    text = "v1.2",
                                     color = EkoPalette.Amber,
                                     fontSize = 10.5.sp,
                                     fontWeight = FontWeight.Bold,
@@ -152,7 +154,7 @@ fun EkoBagAppScreen(
                                 )
                             }
                             Text(
-                                text = state.statusMessage,
+                                text = state.connectionTypeLabel,
                                 color = if (state.isConnected) EkoPalette.Mint else EkoPalette.TextSecondary,
                                 fontSize = 12.sp,
                                 maxLines = 1,
@@ -199,45 +201,137 @@ fun EkoBagAppScreen(
                 // External Display & Screen Mirroring Card
                 item(key = "display", contentType = "display") {
                     GlassCard {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                                Icon(Icons.Rounded.Monitor, contentDescription = null, tint = EkoPalette.Amber, modifier = Modifier.size(18.dp))
-                                Text("Harici Ekran & Yansıtma", color = EkoPalette.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        Column(verticalArrangement = Arrangement.spacedBy(11.dp)) {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                                    Icon(Icons.Rounded.Monitor, contentDescription = null, tint = EkoPalette.Amber, modifier = Modifier.size(18.dp))
+                                    Text("Harici Ekran & Yansıtma", color = EkoPalette.TextPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
+                                }
+                                Text(
+                                    text = "USB-C kablosu takılıyken 3:2 Retina ve 45–50 Mbps kalite otomatik açılır.",
+                                    color = EkoPalette.TextMuted,
+                                    fontSize = 11.sp
+                                )
                             }
 
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
                                 DisplayPreset.entries.forEach { preset ->
                                     val selected = state.selectedPreset == preset
                                     val pSrc = remember { MutableInteractionSource() }
-                                    Box(
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
                                         modifier = Modifier
-                                            .pressBounce(pSrc, 0.91f)
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(if (selected) EkoPalette.Amber.copy(alpha = 0.2f) else EkoPalette.Pill)
-                                            .border(1.dp, if (selected) EkoPalette.Amber else EkoPalette.Border, RoundedCornerShape(10.dp))
+                                            .fillMaxWidth()
+                                            .pressBounce(pSrc, 0.96f)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(if (selected) EkoPalette.Amber.copy(alpha = 0.18f) else EkoPalette.Pill)
+                                            .border(1.dp, if (selected) EkoPalette.Amber else EkoPalette.Border, RoundedCornerShape(12.dp))
                                             .clickable(pSrc, null) {
                                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                 vm.setPreset(preset)
                                             }
-                                            .padding(horizontal = 11.dp, vertical = 7.dp)
+                                            .padding(horizontal = 12.dp, vertical = 9.dp)
                                     ) {
-                                        Text(
-                                            text = preset.labelTr,
-                                            color = if (selected) EkoPalette.Amber else EkoPalette.TextPrimary,
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1
-                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = preset.labelTr,
+                                                color = if (selected) EkoPalette.Amber else EkoPalette.TextPrimary,
+                                                fontSize = 12.5.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Text(
+                                                text = preset.subtitleTr,
+                                                color = EkoPalette.TextMuted,
+                                                fontSize = 10.5.sp
+                                            )
+                                        }
+                                        if (selected) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(9.dp)
+                                                    .clip(RoundedCornerShape(99.dp))
+                                                    .background(EkoPalette.Amber)
+                                            )
+                                        }
                                     }
                                 }
                             }
 
-                            // Opposite-corner display actions
+                            // Interactive 4-Way Monitor Placement Diagram
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(EkoPalette.Pill.copy(alpha = 0.65f))
+                                    .border(1.dp, EkoPalette.Border, RoundedCornerShape(14.dp))
+                                    .padding(12.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(7.dp)
+                            ) {
+                                Text(
+                                    text = "Tablet Mac'in Hangi Tarafında?",
+                                    color = EkoPalette.TextPrimary,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "Mac faresi seçtiğin kenardan doğrudan tablete geçer.",
+                                    color = EkoPalette.TextMuted,
+                                    fontSize = 10.5.sp
+                                )
+                                PositionChip(
+                                    pos = DisplayPosition.TOP,
+                                    selected = state.displayPosition == DisplayPosition.TOP,
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        vm.setDisplayPosition(DisplayPosition.TOP)
+                                    }
+                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    PositionChip(
+                                        pos = DisplayPosition.LEFT,
+                                        selected = state.displayPosition == DisplayPosition.LEFT,
+                                        onClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            vm.setDisplayPosition(DisplayPosition.LEFT)
+                                        }
+                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.Center,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(Color.White.copy(alpha = 0.08f))
+                                            .border(1.dp, EkoPalette.BorderStrong, RoundedCornerShape(10.dp))
+                                            .padding(horizontal = 14.dp, vertical = 10.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.LaptopMac, contentDescription = null, tint = EkoPalette.TextPrimary, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(5.dp))
+                                        Text("MacBook", color = EkoPalette.TextPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                    PositionChip(
+                                        pos = DisplayPosition.RIGHT,
+                                        selected = state.displayPosition == DisplayPosition.RIGHT,
+                                        onClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            vm.setDisplayPosition(DisplayPosition.RIGHT)
+                                        }
+                                    )
+                                }
+                                PositionChip(
+                                    pos = DisplayPosition.BOTTOM,
+                                    selected = state.displayPosition == DisplayPosition.BOTTOM,
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        vm.setDisplayPosition(DisplayPosition.BOTTOM)
+                                    }
+                                )
+                            }
+
+                            // Opposite-corner display actions with concise clarity
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -698,6 +792,32 @@ fun EkoBagAppScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun PositionChip(
+    pos: DisplayPosition,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    val src = remember { MutableInteractionSource() }
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .pressBounce(src, 0.90f)
+            .clip(RoundedCornerShape(9.dp))
+            .background(if (selected) EkoPalette.Amber else EkoPalette.Card)
+            .border(1.dp, if (selected) EkoPalette.Amber else EkoPalette.BorderStrong, RoundedCornerShape(9.dp))
+            .clickable(src, null, onClick = onClick)
+            .padding(horizontal = 18.dp, vertical = 8.dp)
+    ) {
+        Text(
+            text = pos.labelTr,
+            color = if (selected) Color(0xFF0A0C12) else EkoPalette.TextPrimary,
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.Bold
+        )
     }
 }
 

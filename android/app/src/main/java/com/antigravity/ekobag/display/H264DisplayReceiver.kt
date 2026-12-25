@@ -66,7 +66,7 @@ class H264DisplayReceiver(
             try {
                 onStats(VideoStreamStats(statusText = "$hostIp:$port bağlanılıyor…"))
                 val s = Socket()
-                s.receiveBufferSize = 1024 * 1024
+                s.receiveBufferSize = 2 * 1024 * 1024
                 s.sendBufferSize = 256 * 1024
                 s.tcpNoDelay = true
                 s.connect(InetSocketAddress(hostIp, port), 6000)
@@ -259,7 +259,7 @@ class H264DisplayReceiver(
                 }
                 format.setInteger(MediaFormat.KEY_PRIORITY, 0)
                 format.setInteger(MediaFormat.KEY_OPERATING_RATE, Short.MAX_VALUE.toInt())
-                format.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 2 * 1024 * 1024)
+                format.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 4 * 1024 * 1024)
                 if (csdBytes != null && csdBytes.isNotEmpty()) {
                     format.setByteBuffer("csd-0", ByteBuffer.wrap(csdBytes))
                 }

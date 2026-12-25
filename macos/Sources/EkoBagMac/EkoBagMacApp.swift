@@ -10,10 +10,21 @@ final class EkoBagAppState: ObservableObject {
     @Published var notifications: [NotificationPacket] = []
     @Published var transfers: [TransferRecord] = []
     @Published var localIPs: [String] = []
-    @Published var selectedPreset: DisplayPreset = .balanced120
+    @Published var selectedPreset: DisplayPreset = .usb120Retina {
+        didSet {
+            selectedFps = selectedPreset.defaultFps
+            selectedBitrate = selectedPreset.defaultBitrateMbps
+        }
+    }
+    @Published var displayPosition: DisplayPosition = {
+        let saved = UserDefaults.standard.string(forKey: "ekobag_display_position")
+        return DisplayPosition(rawValue: saved ?? "") ?? .right
+    }()
     @Published var selectedFps: Int = 120
-    @Published var selectedBitrate: Int = 18
+    @Published var selectedBitrate: Int = 45
     @Published var isStreaming: Bool = false
+    @Published var isVideoClientConnected: Bool = false
+    @Published var isUsbVideoConnected: Bool = false
     @Published var streamStatus: String = "Hazır"
     @Published var streamFps: Int = 0
     @Published var lastError: String?
@@ -68,6 +79,12 @@ final class EkoBagAppState: ObservableObject {
                 self?.streamFps = fps
             }
         }
+        streamer.onClientConnectionType = { [weak self] connected, isUsb in
+            Task { @MainActor in
+                self?.isVideoClientConnected = connected
+                self?.isUsbVideoConnected = isUsb
+            }
+        }
         server.onPeerConnected = { [weak self] peer in
             Task { @MainActor in self?.upsertPeer(peer, forceConnected: true) }
         }
@@ -115,16 +132,22 @@ final class EkoBagAppState: ObservableObject {
         server.onDisplayCmd = { [weak self] cmd, _ in
             Task { @MainActor in
                 guard let self else { return }
+                if let posRaw = cmd.position, let pos = DisplayPosition(rawValue: posRaw) {
+                    self.setDisplayPosition(pos)
+                }
                 switch cmd.action {
+                case "position":
+                    break
                 case "start", "virtual":
                     let w = cmd.width ?? self.selectedPreset.streamWidth
                     let h = cmd.height ?? self.selectedPreset.streamHeight
                     let fps = cmd.fps ?? self.selectedFps
                     let br = cmd.bitrateMbps ?? self.selectedBitrate
+                    let hi = cmd.hiDPI ?? (w >= 2500)
                     if cmd.mode == "mirror" {
                         self.startMainMirror(width: w, height: h, fps: fps, bitrate: br)
                     } else {
-                        self.startVirtualSecondDisplay(width: w, height: h, fps: fps, bitrate: br)
+                        self.startVirtualSecondDisplay(width: w, height: h, fps: fps, bitrate: br, hiDPI: hi)
                     }
                 case "mirror":
                     self.startMainMirror(
@@ -155,6 +178,14 @@ final class EkoBagAppState: ObservableObject {
         }
     }
 
+    func setDisplayPosition(_ position: DisplayPosition) {
+        displayPosition = position
+        UserDefaults.standard.set(position.rawValue, forKey: "ekobag_display_position")
+        if virtualDisplay.isActive {
+            virtualDisplay.applyPosition(position)
+        }
+    }
+
     func refreshPermissions() {
         screenCaptureGranted = CGPreflightScreenCaptureAccess()
         accessibilityGranted = AXIsProcessTrusted()
@@ -175,14 +206,21 @@ final class EkoBagAppState: ObservableObject {
         refreshPermissions()
     }
 
-    func startVirtualSecondDisplay(width: Int? = nil, height: Int? = nil, fps: Int? = nil, bitrate: Int? = nil) {
+    func startVirtualSecondDisplay(
+        width: Int? = nil,
+        height: Int? = nil,
+        fps: Int? = nil,
+        bitrate: Int? = nil,
+        hiDPI: Bool? = nil
+    ) {
         lastError = nil
         refreshPermissions()
         let preset = selectedPreset
-        let logicalW = preset.width
-        let logicalH = preset.height
         let outW = width ?? preset.streamWidth
         let outH = height ?? preset.streamHeight
+        let useHiDPI = hiDPI ?? preset.hiDPI
+        let logicalW = useHiDPI ? (outW / 2) : outW
+        let logicalH = useHiDPI ? (outH / 2) : outH
         let targetFps = fps ?? selectedFps
         let targetBr = bitrate ?? selectedBitrate
 
@@ -190,7 +228,8 @@ final class EkoBagAppState: ObservableObject {
             width: logicalW,
             height: logicalH,
             refreshRate: Double(targetFps),
-            hiDPI: preset.hiDPI,
+            hiDPI: useHiDPI,
+            position: displayPosition,
             name: "EkoBağ Pad 8"
         ) else {
             lastError = "Sanal ekran oluşturulamadı."
@@ -198,7 +237,8 @@ final class EkoBagAppState: ObservableObject {
         }
 
         Task {
-            try? await Task.sleep(nanoseconds: 700_000_000)
+            try? await Task.sleep(nanoseconds: 650_000_000)
+            virtualDisplay.applyPosition(displayPosition)
             do {
                 try await streamer.startCapture(
                     displayID: displayID,
@@ -302,7 +342,7 @@ struct EkoBagMacApp: App {
         WindowGroup("EkoBağ · Mac + Oppo + Pad 8") {
             DashboardView(appState: appState)
         }
-        .defaultSize(width: 900, height: 680)
+        .defaultSize(width: 960, height: 740)
 
         MenuBarExtra("EkoBağ", systemImage: appState.isStreaming ? "display.2" : "link.circle.fill") {
             Text(appState.isStreaming ? "Aktif: \(appState.streamStatus)" : "EkoBağ Hazır")
@@ -311,6 +351,12 @@ struct EkoBagMacApp: App {
             Button("Ana Ekranı Yansıt") { appState.startMainMirror() }
             if appState.isStreaming {
                 Button("Yayını Durdur") { appState.stopDisplayStream() }
+            }
+            Divider()
+            Menu("Tablet Konumu: \(appState.displayPosition.labelTr)") {
+                ForEach(DisplayPosition.allCases) { pos in
+                    Button(pos.labelTr) { appState.setDisplayPosition(pos) }
+                }
             }
             Divider()
             Button("Dosya Gönder…") { appState.pickAndSendFiles() }

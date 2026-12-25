@@ -104,12 +104,14 @@ struct BatteryPacket: Codable, Sendable {
 }
 
 struct DisplayCmdPacket: Codable, Sendable {
-    var action: String // start | stop | mirror | virtual
+    var action: String // start | stop | mirror | virtual | position
     var mode: String?  // virtual | mirror
     var width: Int?
     var height: Int?
     var fps: Int?
     var bitrateMbps: Int?
+    var hiDPI: Bool?
+    var position: String? // left | right | top | bottom
 }
 
 struct VideoMetaPacket: Codable, Sendable {

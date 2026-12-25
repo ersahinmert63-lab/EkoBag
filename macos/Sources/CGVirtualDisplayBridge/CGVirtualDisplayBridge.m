@@ -62,8 +62,8 @@
     CGVirtualDisplayDescriptor *desc = [[descClass alloc] init];
     desc.queue = dispatch_get_main_queue();
     desc.name = name ?: @"EkoBağ Pad 8";
-    // Xiaomi Pad 8 physical aspect (~11.2" 3:2/16:10 display in mm)
-    desc.sizeInMillimeters = CGSizeMake(241.0, 151.0);
+    // Xiaomi Pad 8 exact 3:2 physical aspect (~11.2" display in mm)
+    desc.sizeInMillimeters = CGSizeMake(236.0, 157.5);
     desc.maxPixelsWide = (uint32_t)(hiDPI ? width * 2 : width);
     desc.maxPixelsHigh = (uint32_t)(hiDPI ? height * 2 : height);
     desc.redPrimary = CGPointMake(0.680, 0.320);
@@ -89,8 +89,13 @@
         CGVirtualDisplayMode *fallback60 = [[modeClass alloc] initWithWidth:width height:height refreshRate:60.0];
         if (fallback60) [modes addObject:fallback60];
     }
-    CGVirtualDisplayMode *safe1920 = [[modeClass alloc] initWithWidth:1920 height:1200 refreshRate:60.0];
-    if (safe1920 && (width != 1920 || height != 1200)) [modes addObject:safe1920];
+    // Exact 3:2 Xiaomi Pad 8 HiDPI/standard fallback modes
+    CGVirtualDisplayMode *m1280 = [[modeClass alloc] initWithWidth:1280 height:854 refreshRate:120.0];
+    if (m1280 && (width != 1280 || height != 854)) [modes addObject:m1280];
+    CGVirtualDisplayMode *m1440 = [[modeClass alloc] initWithWidth:1440 height:960 refreshRate:60.0];
+    if (m1440 && (width != 1440 || height != 960)) [modes addObject:m1440];
+    CGVirtualDisplayMode *m1920 = [[modeClass alloc] initWithWidth:1920 height:1280 refreshRate:60.0];
+    if (m1920 && (width != 1920 || height != 1280)) [modes addObject:m1920];
     settings.modes = modes;
 
     if (![display applySettings:settings]) {

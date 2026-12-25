@@ -301,9 +301,11 @@ class EcosystemClient(
         action: String,
         mode: String = "virtual",
         width: Int = 2560,
-        height: Int = 1600,
-        fps: Int = 60,
-        bitrateMbps: Int = 16
+        height: Int = 1708,
+        fps: Int = 120,
+        bitrateMbps: Int = 45,
+        hiDPI: Boolean = true,
+        position: String = "right"
     ) {
         val payload = JSONObject()
             .put("action", action)
@@ -312,6 +314,17 @@ class EcosystemClient(
             .put("height", height)
             .put("fps", fps)
             .put("bitrateMbps", bitrateMbps)
+            .put("hiDPI", hiDPI)
+            .put("position", position)
+        scope.launch(Dispatchers.IO) {
+            sendFrame(FrameType.DISPLAY_CMD, payload.toString().toByteArray(Charsets.UTF_8))
+        }
+    }
+
+    fun sendDisplayPosition(scope: CoroutineScope, position: String) {
+        val payload = JSONObject()
+            .put("action", "position")
+            .put("position", position)
         scope.launch(Dispatchers.IO) {
             sendFrame(FrameType.DISPLAY_CMD, payload.toString().toByteArray(Charsets.UTF_8))
         }

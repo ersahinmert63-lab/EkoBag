@@ -24,9 +24,9 @@ cat > "$APP_DIR/Contents/Info.plist" << 'EOF'
     <key>CFBundleIdentifier</key>
     <string>com.antigravity.ekobag.mac</string>
     <key>CFBundleVersion</key>
-    <string>1</string>
+    <string>3</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.0.0</string>
+    <string>1.2.0</string>
     <key>CFBundleExecutable</key>
     <string>EkoBagMac</string>
     <key>CFBundlePackageType</key>
@@ -45,15 +45,21 @@ cat > "$APP_DIR/Contents/Info.plist" << 'EOF'
 </plist>
 EOF
 
-IDENTITY=$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/"/{print $2; exit}')
-if [ -n "${IDENTITY:-}" ]; then
-    echo "==> İmzalama uygulanıyor: $IDENTITY"
-    codesign --force --deep --sign "$IDENTITY" "$APP_DIR"
+# Prefer persistent local certificate so macOS TCC permissions survive rebuilds!
+if security find-certificate -c "EkoBag Local Dev" "$HOME/Library/Keychains/login.keychain-db" >/dev/null 2>&1; then
+    echo "==> Sabit yerel sertifika ile imzalanıyor: EkoBag Local Dev"
+    codesign --force --deep --sign "EkoBag Local Dev" --identifier com.antigravity.ekobag.mac "$APP_DIR"
 else
-    echo "==> Ad-hoc imzalama uygulanıyor…"
-    codesign --force --deep --sign - "$APP_DIR"
-    echo "==> Eski TCC izin kayıtları temizleniyor…"
-    tccutil reset ScreenCapture com.antigravity.ekobag.mac 2>/dev/null || true
-    tccutil reset Accessibility com.antigravity.ekobag.mac 2>/dev/null || true
+    IDENTITY=$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/"/{print $2; exit}')
+    if [ -n "${IDENTITY:-}" ]; then
+        echo "==> İmzalama uygulanıyor: $IDENTITY"
+        codesign --force --deep --sign "$IDENTITY" "$APP_DIR"
+    else
+        echo "==> Ad-hoc imzalama uygulanıyor…"
+        codesign --force --deep --sign - "$APP_DIR"
+        echo "==> Eski TCC izin kayıtları temizleniyor…"
+        tccutil reset ScreenCapture com.antigravity.ekobag.mac 2>/dev/null || true
+        tccutil reset Accessibility com.antigravity.ekobag.mac 2>/dev/null || true
+    fi
 fi
 echo "==> Hazır: $(pwd)/$APP_DIR"

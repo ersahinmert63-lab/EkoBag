@@ -9,6 +9,7 @@ import Darwin
 
 final class ScreenStreamer: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     var onStatusChange: (@Sendable (Bool, String, Int) -> Void)?
+    var onClientConnectionType: (@Sendable (Bool, Bool) -> Void)? // (connected, isUsb)
 
     private let serverQueue = DispatchQueue(label: "com.antigravity.ekobag.videoServer", qos: .userInteractive)
     private let encodeQueue = DispatchQueue(label: "com.antigravity.ekobag.videoEncode", qos: .userInteractive)
@@ -83,14 +84,11 @@ final class ScreenStreamer: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
         streamWidth = (width / 2) * 2
         streamHeight = (height / 2) * 2
         streamFps = max(15, min(120, fps))
-        streamBitrateMbps = max(4, min(35, bitrateMbps))
+        streamBitrateMbps = max(6, min(60, bitrateMbps))
         streamMode = mode
         cachedConfigAnnexB = nil
         forceNextKeyframe = true
-
-        sendLock.lock()
-        pendingPackets.removeAll()
-        sendLock.unlock()
+        clearSendQueue()
 
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
         guard let scDisplay = content.displays.first(where: { $0.displayID == displayID }) ?? content.displays.first else {
@@ -162,12 +160,26 @@ final class ScreenStreamer: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
         }
 
         let avgBitsPerSec = bitrateMbps * 1_000_000
-        let maxBytesPerSec = (avgBitsPerSec / 8) * 12 / 10
+        let maxBytesPerSec = (avgBitsPerSec / 8) * 135 / 100
+        let isUltraQuality = bitrateMbps >= 30
 
         // Ultra-low-latency zero-frame-delay hardware H.264 settings
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_RealTime, value: kCFBooleanTrue)
-        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ProfileLevel, value: kVTProfileLevel_H264_Main_AutoLevel)
-        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_H264EntropyMode, value: kVTH264EntropyMode_CAVLC)
+        VTSessionSetProperty(
+            session,
+            key: kVTCompressionPropertyKey_ProfileLevel,
+            value: isUltraQuality ? kVTProfileLevel_H264_High_AutoLevel : kVTProfileLevel_H264_Main_AutoLevel
+        )
+        VTSessionSetProperty(
+            session,
+            key: kVTCompressionPropertyKey_H264EntropyMode,
+            value: isUltraQuality ? kVTH264EntropyMode_CABAC : kVTH264EntropyMode_CAVLC
+        )
+        VTSessionSetProperty(
+            session,
+            key: kVTCompressionPropertyKey_Quality,
+            value: NSNumber(value: isUltraQuality ? 0.92 : 0.80)
+        )
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_AllowFrameReordering, value: kCFBooleanFalse)
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxFrameDelayCount, value: NSNumber(value: 0))
         // Longer GOP (3s) prevents periodic I-frame stutter spikes
@@ -374,8 +386,18 @@ final class ScreenStreamer: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
             setsockopt(clientFd, IPPROTO_TCP, TCP_NODELAY, &noDelay, socklen_t(MemoryLayout<Int32>.size))
             var noSigPipe: Int32 = 1
             setsockopt(clientFd, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
-            var sndBuf: Int32 = 1024 * 1024
+            var sndBuf: Int32 = 2 * 1024 * 1024
             setsockopt(clientFd, SOL_SOCKET, SO_SNDBUF, &sndBuf, socklen_t(MemoryLayout<Int32>.size))
+
+            var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+            _ = withUnsafePointer(to: &cAddr) { ptr in
+                ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sPtr in
+                    getnameinfo(sPtr, cLen, &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST)
+                }
+            }
+            let clientIP = String(cString: host)
+            let isUsb = (clientIP == "127.0.0.1" || clientIP == "::1")
+            onClientConnectionType?(true, isUsb)
 
             clientsLock.lock()
             clientFds.append(clientFd)
@@ -409,8 +431,18 @@ final class ScreenStreamer: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
         }
         clientsLock.lock()
         clientFds.removeAll { $0 == fd }
+        let remaining = clientFds.count
         clientsLock.unlock()
+        if remaining == 0 {
+            onClientConnectionType?(false, false)
+        }
         Darwin.close(fd)
+    }
+
+    private func clearSendQueue() {
+        sendLock.lock()
+        pendingPackets.removeAll()
+        sendLock.unlock()
     }
 
     private func injectInput(_ input: TouchInputPacket) {

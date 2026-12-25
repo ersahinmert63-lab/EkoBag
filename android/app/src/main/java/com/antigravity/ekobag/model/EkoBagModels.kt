@@ -5,16 +5,54 @@ enum class DeviceRole(val platform: String, val labelTr: String) {
     PHONE("phone", "Telefon · Ekosistem")
 }
 
+enum class DisplayPosition(val wireValue: String, val labelTr: String) {
+    LEFT("left", "Sol"),
+    RIGHT("right", "Sağ"),
+    TOP("top", "Üst"),
+    BOTTOM("bottom", "Alt");
+
+    companion object {
+        fun fromWire(value: String?): DisplayPosition =
+            entries.firstOrNull { it.wireValue == value } ?: RIGHT
+    }
+}
+
 enum class DisplayPreset(
     val labelTr: String,
+    val subtitleTr: String,
     val width: Int,
     val height: Int,
     val fps: Int,
-    val bitrateMbps: Int
+    val bitrateMbps: Int,
+    val hiDPI: Boolean
 ) {
-    FAST_120("120 Hz Akıcı (1920×1200)", 1920, 1200, 120, 18),
-    SMOOTH_60("60 Hz Dengeli (1920×1200)", 1920, 1200, 60, 14),
-    PAD8_NET("Pad 8 Net (2560×1600 · 60 Hz)", 2560, 1600, 60, 18)
+    USB_120_RETINA(
+        labelTr = "USB-C 120 Hz Retina",
+        subtitleTr = "2560×1708 · 45 Mbps · En Akıcı & Net",
+        width = 2560,
+        height = 1708,
+        fps = 120,
+        bitrateMbps = 45,
+        hiDPI = true
+    ),
+    USB_3K_NET(
+        labelTr = "USB-C Ultra Net 3K",
+        subtitleTr = "2880×1920 · 50 Mbps · Maksimum Keskinlik",
+        width = 2880,
+        height = 1920,
+        fps = 60,
+        bitrateMbps = 50,
+        hiDPI = true
+    ),
+    WIFI_SMOOTH(
+        labelTr = "Wi-Fi Akıcı",
+        subtitleTr = "1920×1280 · 18 Mbps · Kablosuz Dengeli",
+        width = 1920,
+        height = 1280,
+        fps = 60,
+        bitrateMbps = 18,
+        hiDPI = false
+    )
 }
 
 data class PeerDevice(

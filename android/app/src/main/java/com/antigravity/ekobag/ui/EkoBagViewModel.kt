@@ -17,6 +17,7 @@ import com.antigravity.ekobag.display.VideoStreamStats
 import com.antigravity.ekobag.model.ActiveDisplaySession
 import com.antigravity.ekobag.model.ClipboardItem
 import com.antigravity.ekobag.model.DeviceRole
+import com.antigravity.ekobag.model.DisplayPosition
 import com.antigravity.ekobag.model.DisplayPreset
 import com.antigravity.ekobag.model.EkoPorts
 import com.antigravity.ekobag.model.NotificationItem
@@ -37,7 +38,8 @@ import java.util.UUID
 
 data class EkoBagUiState(
     val role: DeviceRole = DeviceRole.PAD,
-    val selectedPreset: DisplayPreset = DisplayPreset.FAST_120,
+    val selectedPreset: DisplayPreset = DisplayPreset.USB_120_RETINA,
+    val displayPosition: DisplayPosition = DisplayPosition.RIGHT,
     val peers: List<PeerDevice> = emptyList(),
     val isConnected: Boolean = false,
     val connectedHost: String? = null,
@@ -45,13 +47,23 @@ data class EkoBagUiState(
     val clipboardHistory: List<ClipboardItem> = emptyList(),
     val notifications: List<NotificationItem> = emptyList(),
     val transfers: List<TransferItem> = emptyList(),
-    val statusMessage: String = "Ağda Mac veya Android cihaz aranıyor…",
+    val statusMessage: String = "Bağlantı bekleniyor (USB kablo takın veya Wi-Fi'dan seçin)",
     val activeDisplay: ActiveDisplaySession? = null,
     val videoStats: VideoStreamStats = VideoStreamStats(),
     val isSharingOwnScreen: Boolean = false,
     val phoneShareStatus: String = "Hazır",
     val notificationAccessEnabled: Boolean = false
-)
+) {
+    val isUsbConnected: Boolean
+        get() = isConnected && (connectedHost == "127.0.0.1" || connectedHost == "localhost")
+
+    val connectionTypeLabel: String
+        get() = when {
+            isUsbConnected -> "USB-C Yüksek Hızlı · 45–50 Mbps Retina Hazır"
+            isConnected -> "Wi-Fi Bağlı · ${connectedHost.orEmpty()}"
+            else -> statusMessage
+        }
+}
 
 class EkoBagViewModel(application: Application) : AndroidViewModel(application) {
     private val prefs = application.getSharedPreferences("ekobag_prefs", Context.MODE_PRIVATE)
@@ -72,6 +84,7 @@ class EkoBagViewModel(application: Application) : AndroidViewModel(application) 
     private val _uiState = MutableStateFlow(
         EkoBagUiState(
             role = initialRole,
+            displayPosition = DisplayPosition.fromWire(prefs.getString("display_position", "right")),
             manualHostIp = prefs.getString("last_host_ip", "").orEmpty(),
             notificationAccessEnabled = isNotificationServiceEnabled(application)
         )
@@ -135,7 +148,16 @@ class EkoBagViewModel(application: Application) : AndroidViewModel(application) 
         }
         viewModelScope.launch {
             client.connectedHost.collect { host ->
-                _uiState.update { it.copy(connectedHost = host) }
+                _uiState.update { s ->
+                    val autoPreset = when {
+                        host == "127.0.0.1" || host == "localhost" -> {
+                            if (s.selectedPreset == DisplayPreset.WIFI_SMOOTH) DisplayPreset.USB_120_RETINA else s.selectedPreset
+                        }
+                        host != null -> DisplayPreset.WIFI_SMOOTH
+                        else -> s.selectedPreset
+                    }
+                    s.copy(connectedHost = host, selectedPreset = autoPreset)
+                }
             }
         }
         viewModelScope.launch {
@@ -184,6 +206,14 @@ class EkoBagViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { it.copy(selectedPreset = preset) }
     }
 
+    fun setDisplayPosition(position: DisplayPosition) {
+        prefs.edit().putString("display_position", position.wireValue).apply()
+        _uiState.update { it.copy(displayPosition = position) }
+        if (_uiState.value.isConnected) {
+            client.sendDisplayPosition(viewModelScope, position.wireValue)
+        }
+    }
+
     fun setManualHostIp(ip: String) {
         _uiState.update { it.copy(manualHostIp = ip) }
     }
@@ -218,7 +248,9 @@ class EkoBagViewModel(application: Application) : AndroidViewModel(application) 
                 width = preset.width,
                 height = preset.height,
                 fps = preset.fps,
-                bitrateMbps = preset.bitrateMbps
+                bitrateMbps = preset.bitrateMbps,
+                hiDPI = preset.hiDPI,
+                position = state.displayPosition.wireValue
             )
         }
         viewModelScope.launch {
